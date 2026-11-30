@@ -13,6 +13,16 @@ from app import models
 from app.auth import log_action
 from app.database import get_db
 from app.security import hash_password
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+ENV_FILE = Path(__file__).resolve().parent.parent.parent / ".env"   # app/routers/signup.py -> project root
+
+
+def current_key():
+    # Read fresh from the .env file on every request, so it can never be stale
+    return (dotenv_values(ENV_FILE).get("SIGNUP_KEY") or os.environ.get("SIGNUP_KEY", "")).strip()
 
 router = APIRouter(prefix="/api/signup", tags=["signup"])
 
@@ -31,10 +41,12 @@ class SignupComplete(SignupCheck):
 
 def require_key(db, key):
     # Only the Streamlit app, which holds the key, may call these endpoints
-    expected = os.environ.get("SIGNUP_KEY", "")
+    expected = current_key()
     if not expected:
         raise HTTPException(status_code=503, detail="Sign-up is not configured on this server")
-    if not key or not secrets.compare_digest(key.encode(), expected.encode()):
+    received = (key or "").strip()
+    if not received or not secrets.compare_digest(received.encode(), expected.encode()):
+        print("signup key mismatch: received", fingerprint(received), "expected", fingerprint(expected), flush=True)
         log_action(db, None, "signup_bad_key")
         raise HTTPException(status_code=401, detail="Invalid sign-up key")
 

@@ -1,0 +1,24 @@
+Script 1: expected 6 lines, got 6 | word match 97%
+  wrote: itchy red | heard: itchiered
+
+Script 2: expected 6 lines, got 6 | word match 97%
+  wrote: i see | heard: icy
+
+Script 3: expected 6 lines, got 6 | word match 97%
+  wrote: adapalene | heard: a tapoline
+
+Script 4: expected 7 lines, got 7 | word match 92%
+  wrote: toes | heard: jaws
+  wrote: i wear | heard: are weird
+  wrote: shoes | heard: shows
+
+Script 6: expected 6 lines, got 6 | word match 98%
+  wrote: itches | heard: is
+
+Script 7: expected 6 lines, got 6 | word match 96%
+  wrote: beach | heard: page
+  wrote: cool | heard: cold
+
+Script 8: expected 7 lines, got 7 | word match 100%
+
+Script 10: expected 6 lines, got 6 | word match 100%

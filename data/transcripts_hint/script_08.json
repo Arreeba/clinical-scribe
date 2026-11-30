@@ -1,0 +1,37 @@
+[
+  {
+    "id": 1,
+    "speaker": "doctor",
+    "text": "I see a swollen itchy bite on your left forearm since last night."
+  },
+  {
+    "id": 2,
+    "speaker": "doctor",
+    "text": "Take cetirizine 10 milligrams once a day for three days."
+  },
+  {
+    "id": 3,
+    "speaker": "doctor",
+    "text": "Apply a cold compress."
+  },
+  {
+    "id": 4,
+    "speaker": "doctor",
+    "text": "Do not scratch it."
+  },
+  {
+    "id": 5,
+    "speaker": "doctor",
+    "text": "Return if it spreads."
+  },
+  {
+    "id": 6,
+    "speaker": "patient",
+    "text": "It was probably a mosquito."
+  },
+  {
+    "id": 7,
+    "speaker": "patient",
+    "text": "Can I take this with my usual tablets?"
+  }
+]

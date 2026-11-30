@@ -1,12 +1,18 @@
 import os
+from pathlib import Path
 
 import requests
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
-load_dotenv()   # reads SIGNUP_KEY from your .env file
+load_dotenv(override=True)   # the .env file wins over any value set elsewhere
 
 BASE_URL = os.environ.get("API_URL", "http://localhost:8000")
-SIGNUP_KEY = os.environ.get("SIGNUP_KEY", "")
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"   # the project's .env, found by its path
+
+
+def signup_key():
+    # Read fresh from the .env file on every call, so it can never be stale
+    return (dotenv_values(ENV_FILE).get("SIGNUP_KEY") or os.environ.get("SIGNUP_KEY", "")).strip()
 
 
 def call(method, path, token=None, **kwargs):
@@ -117,11 +123,11 @@ def get_pdf(token, consultation_id):
 def signup_check(email, email_verified):
     return call("POST", "/api/signup/check",
                 json={"email": email, "email_verified": email_verified},
-                headers={"X-Signup-Key": SIGNUP_KEY})
+                headers={"X-Signup-Key": signup_key()})
 
 
 def signup_complete(email, email_verified, username, password):
     return call("POST", "/api/signup/complete",
                 json={"email": email, "email_verified": email_verified,
                       "username": username, "password": password},
-                headers={"X-Signup-Key": SIGNUP_KEY})
+                headers={"X-Signup-Key": signup_key()})
