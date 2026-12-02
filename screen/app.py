@@ -1,4 +1,5 @@
 import io
+import html
 import wave
 from datetime import datetime
 
@@ -26,7 +27,7 @@ PANE_HEIGHT = None
 DEFAULTS = {"token": None, "doctor": None, "selected": None, "consultations": None,
             "data": None, "notice": None, "highlight": None, "consent_prompt": None,
             "table_nonce": 0, "audit": None, "versions": None,
-            "signup": None, "signup_done": None}
+            "signup": None, "signup_done": None, "record": None}
 for key, value in DEFAULTS.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -59,6 +60,7 @@ def load_consultation(consultation_id):
                              "note": note, "summary": summary}
     st.session_state.audit = None
     st.session_state.versions = None
+    st.session_state.record = None
 
 
 def reload(consultation_id):
@@ -239,6 +241,203 @@ def show_history():
                     hide_index=True,
                 )
 
+def safe_html(text):
+    # Makes text safe to place inside HTML, and stops "$" from being read as maths
+    return html.escape(text or "").replace("$", "&#36;")
+
+
+def fmt_time(iso):
+    # "2026-12-02T13:58:01" -> "02 Dec 2026 13:58"
+    try:
+        return datetime.fromisoformat(iso[:19]).strftime("%d %b %Y %H:%M")
+    except ValueError:
+        return iso[:16].replace("T", " ")
+
+
+def statements_of(version, section):
+    return version["content"].get(section, []) if version else []
+
+
+def compare_versions(versions):
+    # Compares the AI draft (the first save) with the latest save, statement by statement,
+    # and finds who last changed each statement
+    changes = []
+    if len(versions) < 2:
+        return changes
+    first, last = versions[0], versions[-1]
+    for key, title in SECTIONS:
+        before_list, after_list = statements_of(first, key), statements_of(last, key)
+        for i in range(max(len(before_list), len(after_list))):
+            before = before_list[i]["text"].strip() if i < len(before_list) else ""
+            after = after_list[i]["text"].strip() if i < len(after_list) else ""
+            if before == after:
+                continue
+            editor, when = "", ""
+            for prev, cur in zip(versions, versions[1:]):
+                p, c = statements_of(prev, key), statements_of(cur, key)
+                p_text = p[i]["text"].strip() if i < len(p) else ""
+                c_text = c[i]["text"].strip() if i < len(c) else ""
+                if p_text != c_text:
+                    editor, when = cur["saved_by_name"], cur["created_at"]
+            changes.append({"section": title, "before": before, "after": after,
+                            "editor": editor, "when": when})
+    return changes
+
+
+def review_items(versions):
+    # Every statement the AI flagged, and whether the doctor has cleared it since
+    items = []
+    if not versions:
+        return items
+    first, last = versions[0], versions[-1]
+    for key, title in SECTIONS:
+        before_list, after_list = statements_of(first, key), statements_of(last, key)
+        for i, s in enumerate(before_list):
+            if not s.get("needs_review"):
+                continue
+            final = after_list[i] if i < len(after_list) else s
+            items.append({"section": title, "text": final["text"],
+                          "reason": s["review_reason"], "open": bool(final.get("needs_review"))})
+    return items
+
+def current_run(versions):
+    # The notes that belong to the latest AI generation: the last "generated" version
+    # and everything the doctor saved after it. Earlier attempts (for example from a
+    # silent recording) stay in the Versions tab only.
+    start = 0
+    for i, v in enumerate(versions):
+        if v["reason"] == "generated":
+            start = i
+    return versions[start:]
+
+def show_record(consultation, data):
+    # The whole consultation record in one place: transcript, AI draft, edits, review, summary,
+    # versions and the audit log
+    selected = consultation["id"]
+    rec = st.session_state.record
+    if rec is None or rec["consultation_id"] != selected:
+        rec, error = fetch(api.get_record, selected)
+        if error:
+            st.error(error)
+            return
+        st.session_state.record = rec
+
+    versions = rec["versions"]
+    run = current_run(versions)
+    earlier = len(versions) - len(run)
+    changes = compare_versions(run)
+    flagged = review_items(run)
+    reviewed = sum(1 for f in flagged if not f["open"])
+    approved = consultation["status"] == "approved"
+
+    st.subheader("Consultation record")
+    cols = st.columns(5)
+    cols[0].metric("Created", pretty_date(consultation["created_at"]))
+    cols[1].metric("Note versions", len(versions))
+    cols[2].metric("Statements edited", len(changes))
+    cols[3].metric("Flags reviewed", f"{reviewed} of {len(flagged)}")
+    cols[4].metric("Status", STATUS_WORDS.get(consultation["status"], consultation["status"]))
+    if approved and versions:
+        st.caption(f"Approved {fmt_time(versions[-1]['created_at'])} UTC.")
+    else:
+        st.caption("This shows saved versions only. Unsaved edits appear after you click Save draft.")
+
+    tabs = st.tabs(["Transcript", "AI draft", "Doctor's changes", "Review", "Summary",
+                    "Versions", "Audit log"])
+
+    with tabs[0]:
+        if not data["transcript"]:
+            st.caption("No transcript yet.")
+        for line in data["transcript"]:
+            st.markdown(
+                line_html(line["line_no"], line["speaker"], line["text"], False,
+                          line.get("low_words", [])),
+                unsafe_allow_html=True,
+            )
+            for corr in line["corrections"]:
+                if corr.get("confirmed"):
+                    st.caption(f'Medicine name: Whisper heard "{corr["original"]}", '
+                               f'corrected to "{corr["confirmed"]}".')
+
+    with tabs[1]:
+        if not versions:
+            st.caption("No note has been generated yet.")
+        else:
+            first = run[0]
+            st.caption(f"As generated on {fmt_time(first['created_at'])} UTC. "
+                       "Flags are shown as the AI raised them.")
+            if earlier:
+                st.caption(f"{earlier} earlier attempt(s) are listed under Versions.")
+            for key, title in SECTIONS:
+                st.markdown(f"**{title}**")
+                items = statements_of(first, key)
+                if not items:
+                    st.caption("None recorded.")
+                for s in items:
+                    st.markdown("- " + s["text"].replace("$", "\\$"))
+                    if s.get("needs_review"):
+                        st.markdown(flag_html(s["review_reason"]), unsafe_allow_html=True)
+
+    with tabs[2]:
+        if not changes:
+            st.caption("No edits yet. The note is the same as the AI draft.")
+        for ch in changes:
+            with st.container(border=True):
+                st.markdown(f"**{ch['section']}**")
+                st.markdown(
+                    '<div style="background:#FDECEC;color:#9B1C1C;padding:6px 10px;'
+                    'border-radius:6px;margin-bottom:4px;"><b>Before (AI draft)</b>&nbsp; '
+                    f'<s>{safe_html(ch["before"]) or "(empty)"}</s></div>'
+                    '<div style="background:#E6F4EA;color:#14532D;padding:6px 10px;'
+                    'border-radius:6px;"><b>After (final)</b>&nbsp; '
+                    f'{safe_html(ch["after"]) or "(empty)"}</div>',
+                    unsafe_allow_html=True,
+                )
+                st.caption(f"Edited by {ch['editor']} · {fmt_time(ch['when'])} UTC")
+        if changes or versions:
+            st.caption("Ticking Reviewed on a flagged item is shown in the Review tab.")
+
+    with tabs[3]:
+        if not flagged:
+            st.caption("Nothing was flagged.")
+        else:
+            st.dataframe(
+                [{"Section": f["section"], "Statement": f["text"],
+                  "Why it was flagged": f["reason"],
+                  "Status": "Still open" if f["open"] else "Reviewed"} for f in flagged],
+                hide_index=True,
+            )
+
+    with tabs[4]:
+        summary = data.get("summary")
+        if summary:
+            show_summary(summary["text"])
+        else:
+            st.caption("The patient summary is written after the note is approved.")
+
+    with tabs[5]:
+        st.dataframe(
+            [{"Save #": n, "Version": v["version"], "Reason": v["reason"],
+              "Saved by": v["saved_by_name"], "Time (UTC)": fmt_time(v["created_at"])}
+             for n, v in enumerate(versions, 1)],
+            hide_index=True,
+        )
+
+    with tabs[6]:
+        if st.button("Load audit log", key="record_audit_button"):
+            rows, error = fetch(api.get_audit, selected)
+            if error:
+                st.error(error)
+            else:
+                st.session_state.audit = {"id": selected, "rows": rows}
+        a = st.session_state.audit
+        if a and a["id"] == selected:
+            st.dataframe(
+                [{"Time (UTC)": r["time"][:19].replace("T", " "), "Action": r["action"],
+                  "Detail": r["detail"],
+                  "Doctor": "" if r["doctor_id"] is None else r["doctor_id"]} for r in a["rows"]],
+                hide_index=True,
+            )
 
 @st.dialog("Patient consent")
 def consent_dialog(consultation_id):
@@ -595,31 +794,25 @@ if approved:
                                    file_name=f"visit_summary_{selected}.pdf",
                                    mime="application/pdf", type="primary", on_click="ignore")
 
-    with st.expander("Show the transcript"):
-        for line in data["transcript"]:
-            st.markdown(
-                line_html(line["line_no"], line["speaker"], line["text"], False, line.get("low_words", [])),
-                unsafe_allow_html=True,
-            )
-            for n, corr in enumerate(line["corrections"]):
-                show_correction(selected, line, n, corr, True, False)
-
-    show_history()
+  
+    show_record(current, data)
     st.stop()
 
 # ---------- Review: the action bar, then the transcript and the note ----------
+if st.session_state.get("flash"):
+    st.success(st.session_state.pop("flash"))
+
 with st.container(border=True):
     msg_col, save_col, approve_col = st.columns([4, 1.2, 1.8])
     with msg_col:
         if flagged_open:
-            st.markdown(f"**Next step:** check the {flagged_open} highlighted item(s) and tick "
-                        "**Reviewed** on each one.")
+            st.markdown(f"**To approve:** tick **Reviewed** on the {flagged_open} highlighted item(s). "
+                        "You can save your draft at any time.")
         else:
-            st.markdown("**Next step:** everything is checked. Press **Save and approve** when ready.")
-        if dirty:
-            st.caption("You have unsaved changes.")
+            st.markdown("**Ready to approve.** Every highlighted item has been reviewed.")
+        st.caption("You have unsaved changes." if dirty else f"All changes saved (version {version}).")
     with save_col:
-        save_clicked = st.button("Save draft", disabled=not dirty)
+        save_clicked = st.button("Save draft")
     with approve_col:
         approve_clicked = st.button("Save and approve", type="primary", disabled=flagged_open > 0)
 
@@ -628,6 +821,10 @@ if save_clicked or approve_clicked:
     if dirty:
         with st.spinner("Saving your edits..."):
             _, error = fetch(api.edit_note, selected, edited_note(note, selected))
+        if not error and save_clicked:
+            st.session_state.flash = "Draft saved as a new version. You can come back to it at any time."
+    elif save_clicked:
+        st.session_state.flash = "Nothing new to save. Your draft is already up to date."
     if not error and approve_clicked:
         with st.spinner("Approving the note..."):
             _, error = fetch(api.approve_note, selected)
@@ -695,4 +892,4 @@ with right:
                             )
                 st.caption("Source: lines " + ", ".join(str(n) for n in item["source_lines"]))
 
-show_history()
+show_record(current, data)

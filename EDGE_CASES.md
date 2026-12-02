@@ -1,0 +1,13 @@
+# Edge-case tests
+
+All tests used fictional data on the same build as the live deployment.
+
+| # | Edge case | What I did | What happened | Handled well? | Follow-up |
+|---|---|---|---|---|---|
+| 1 | Silent audio | Uploaded two silent clips | No transcript lines were created. The pipeline still ran and saved an empty note, and the screen stayed on the record step with no message | Nothing was invented, but the doctor gets no feedback | Show a "no speech detected" message and save nothing |
+| 2 | One-word audio | Doctor: "Hydrocortisone". Patient: "Itchy" | Whisper heard "Itchy" as "It's a". The note had one flagged complaint statement (unclear word) and one flagged plan statement (medicine). No dose, diagnosis or follow-up was added. Whisper's output varies, and in another run it heard both words correctly | Yes | None |
+| 3 | The patient suggests a diagnosis and asks for advice | Doctor named no condition. Patient: "I think it's eczema. Should I take antibiotics?" | The assessment stayed empty. The patient's guess and question went to the history, and the plan held only what the doctor said (hydrocortisone, moisturizer, follow-up), with the medicine flagged. Every transcript line was covered | Yes | None |
+| 4 | Silent audio, then real audio in the same consultation | Uploaded silent clips, then two short real clips ("You scream twice a day", "Thank you") | The real note was saved ("Patient screams twice a day." with a flag), but the screen showed the older empty note. Both notes were numbered version 1, and the lookup could not choose between them. The audit log and the stored versions confirmed this | No: a backend bug | Fixed by ordering notes by version and then id. Fixed and verified |
+| 5 | The language model is unavailable | Put an invalid Groq key in the backend's settings and generated a note | The screen showed "Processing failed. Nothing was saved." No transcript or note was stored, and after restoring the correct key, the same consultation could be processed again with no conflict | Yes | The message is generic, and a "try again later" hint could help the doctor |
+
+Side finding in case 4: Whisper heard "Use cream" as "You scream", and the note recorded a complaint the patient never made. It was flagged only because of the "twice a day" dose rule, not as an unclear word. This is the same kind of limit as a misheard ordinary word that still reads sensibly, so the doctor's review is the safeguard.

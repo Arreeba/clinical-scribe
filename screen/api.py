@@ -98,6 +98,9 @@ def get_summary(token, consultation_id):
 def get_versions(token, consultation_id):
     return call("GET", f"/api/consultations/{consultation_id}/versions", token)
 
+def get_record(token, consultation_id):
+    return call("GET", f"/api/consultations/{consultation_id}/record", token)
+
 
 def get_audit(token, consultation_id):
     return call("GET", f"/api/consultations/{consultation_id}/audit", token)

@@ -21,7 +21,7 @@ def latest_version(db, consultation_id):
     return (
         db.query(models.NoteVersion)
         .filter_by(consultation_id=consultation_id)
-        .order_by(models.NoteVersion.version.desc())
+        .order_by(models.NoteVersion.version.desc(), models.NoteVersion.id.desc())
         .first()
     )
 
@@ -93,9 +93,48 @@ def list_versions(
     return (
         db.query(models.NoteVersion)
         .filter_by(consultation_id=consultation.id)
-        .order_by(models.NoteVersion.version)
+        .order_by(models.NoteVersion.version, models.NoteVersion.id)
         .all()
     )
+
+@router.get("/{consultation_id}/record")
+def get_record(
+    consultation_id: int,
+    db: Session = Depends(get_db),
+    doctor: models.Doctor = Depends(get_current_doctor),
+):
+    # The full note history of one consultation, oldest first, with who saved each version
+    consultation = get_owned_consultation(db, consultation_id, doctor)
+    log_action(db, doctor.id, "record_viewed", consultation.id)
+
+    rows = (
+        db.query(models.NoteVersion)
+        .filter_by(consultation_id=consultation.id)
+        .order_by(models.NoteVersion.id)   # save order, so duplicate version numbers cannot confuse it
+        .all()
+    )
+
+    saver_ids = {r.saved_by for r in rows if r.saved_by is not None}
+    names = {}
+    if saver_ids:
+        for d in db.query(models.Doctor).filter(models.Doctor.id.in_(saver_ids)):
+            names[d.id] = d.display_name
+
+    return {
+        "consultation_id": consultation.id,
+        "status": consultation.status,
+        "versions": [
+            {
+                "id": r.id,
+                "version": r.version,
+                "reason": r.reason,
+                "saved_by_name": "AI draft" if r.saved_by is None else names.get(r.saved_by, "Doctor"),
+                "created_at": r.created_at.isoformat(),
+                "content": r.content,
+            }
+            for r in rows
+        ],
+    }
 
 
 @router.put("/{consultation_id}/note", response_model=schemas.NoteOut)
